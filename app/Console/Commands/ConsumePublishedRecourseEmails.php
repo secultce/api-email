@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Events\EmailSentEvent;
 use App\Mail\PublishedRecourse;
 use Exception;
 use Illuminate\Console\Command;
@@ -9,6 +10,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use PhpAmqpLib\Connection\AMQPStreamConnection;
 use PhpAmqpLib\Message\AMQPMessage;
+use Throwable;
 
 class ConsumePublishedRecourseEmails extends Command
 {
@@ -102,10 +104,45 @@ class ConsumePublishedRecourseEmails extends Command
             $msg->ack(); // Confirma o processamento
             $this->info("📧 E-mail enviado para: {$data['email']}");
             Log::info("📧 E-mail enviado para: {$data['email']}");
+            $this->recordDispatch($data);
             return;
         }
 
         $this->error("❌ Falha ao enviar e-mail para: {$data['email']}");
         Log::error("❌ Falha ao enviar e-mail para: {$data['email']}");
+    }
+
+    /**
+     * Dispara o evento de auditoria do envio.
+     *
+     * Chamado após o ack: uma falha aqui não pode devolver a mensagem
+     * à fila, senão o proponente receberia o e-mail de novo.
+     */
+    private function recordDispatch(array $data): void
+    {
+        try {
+            $mailable = new PublishedRecourse($data);
+
+            EmailSentEvent::dispatch(
+                $data['email'],
+                $mailable->envelope()->subject,
+                PublishedRecourse::class,
+                now(),
+                [
+                    'type' => 'published_recourse',
+                    // Ausente em mensagens publicadas antes de o plugin Recourse enviar o campo
+                    'recourse_id' => $data['recourseId'] ?? null,
+                    'agent_id' => $data['agentId'] ?? null,
+                    'opportunity_name' => $data['opportunityName'] ?? null,
+                ],
+                $mailable->render(),
+            );
+        } catch (Throwable $e) {
+            \Sentry\captureException($e);
+            Log::error('Falha ao registrar a auditoria do e-mail de recurso publicado', [
+                'email' => $data['email'],
+                'exception' => $e->getMessage(),
+            ]);
+        }
     }
 }
