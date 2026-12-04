@@ -55,10 +55,12 @@ class ConsumePublishedRecourseEmailsTest extends TestCase
         $reflection = new \ReflectionClass($command);
         $method = $reflection->getMethod('sendEmail');
         $method->setAccessible(true);
-        $method->invoke($command, json_decode($msgMock->body, true));
+        $data = json_decode($msgMock->getBody(), true);
+        $mailable = new PublishedRecourse($data);
+        $send = $method->invoke($command, $data, $mailable);
 
-        // Asserts that the email was not sent
-        Mail::assertSent(PublishedRecourse::class);
+        $this->assertTrue($send);
+        Mail::assertSent(PublishedRecourse::class, fn ($mail) => $mail === $mailable);
     }
 
     public function test_send_email_false(): void
@@ -78,7 +80,8 @@ class ConsumePublishedRecourseEmailsTest extends TestCase
         $reflection = new \ReflectionClass($command);
         $method = $reflection->getMethod('sendEmail');
         $method->setAccessible(true);
-        $send = $method->invoke($command, json_decode($msgMock->body, true));
+        $data = json_decode($msgMock->getBody(), true);
+        $send = $method->invoke($command, $data, new PublishedRecourse($data));
 
         // Asserts that the email was not sent
         $this->assertFalse($send);
@@ -198,7 +201,7 @@ class ConsumePublishedRecourseEmailsTest extends TestCase
         $channelMock = Mockery::mock(AMQPChannel::class);
 
         $msgMock = Mockery::mock(AMQPMessage::class);
-        $msgMock->body = $body;
+        $msgMock->shouldReceive('getBody')->andReturn($body);
         $msgMock->delivery_info = [
             'channel' => $channelMock,
             'delivery_tag' => 1,

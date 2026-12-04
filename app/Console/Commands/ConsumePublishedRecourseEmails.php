@@ -84,10 +84,10 @@ class ConsumePublishedRecourseEmails extends Command
         $connection->close();
     }
 
-    private function sendEmail($data): bool
+    private function sendEmail(array $data, PublishedRecourse $mailable): bool
     {
         try {
-            Mail::to($data['email'])->send(new PublishedRecourse($data));
+            Mail::to($data['email'])->send($mailable);
             return true;
         } catch (Exception $e) {
             \Sentry\captureMessage($e, \Sentry\Severity::info());
@@ -98,13 +98,14 @@ class ConsumePublishedRecourseEmails extends Command
 
     protected function processMessage(AMQPMessage $msg): void
     {
-        $data = json_decode($msg->body, true);
+        $data = json_decode($msg->getBody(), true);
+        $mailable = new PublishedRecourse($data);
 
-        if ($this->sendEmail($data)) {
+        if ($this->sendEmail($data, $mailable)) {
             $msg->ack(); // Confirma o processamento
             $this->info("📧 E-mail enviado para: {$data['email']}");
             Log::info("📧 E-mail enviado para: {$data['email']}");
-            $this->recordDispatch($data);
+            $this->recordDispatch($data, $mailable);
             return;
         }
 
@@ -118,11 +119,9 @@ class ConsumePublishedRecourseEmails extends Command
      * Chamado após o ack: uma falha aqui não pode devolver a mensagem
      * à fila, senão o proponente receberia o e-mail de novo.
      */
-    private function recordDispatch(array $data): void
+    private function recordDispatch(array $data, PublishedRecourse $mailable): void
     {
         try {
-            $mailable = new PublishedRecourse($data);
-
             EmailSentEvent::dispatch(
                 $data['email'],
                 $mailable->envelope()->subject,
